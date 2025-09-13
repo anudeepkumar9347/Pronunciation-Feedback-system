@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+.DS_Store
+.idea/
+.vscode/
+node_modules/
+
+# Large model artifacts
+vosk-model-small-en-us-0.15/
+vosk-model-small-en-us-0.15.zip
+
+# Logs
+*.log

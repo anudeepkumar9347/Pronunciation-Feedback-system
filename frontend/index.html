@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Pronunciation Feedback</title>
+  <link rel="stylesheet" href="/app/styles.css" />
+</head>
+<body>
+  <div class="container">
+    <h1>Pronunciation Feedback</h1>
+    <form id="form">
+      <label>Target phrase</label>
+      <input type="text" id="target" placeholder="Type the correct phrase" required />
+
+      <label>Audio (MP3/WAV/WEBM)</label>
+      <div class="file-row">
+        <input type="file" id="audio" accept="audio/*" />
+        <span id="fileInfo" class="muted"></span>
+      </div>
+
+      <div class="recording">
+        <div class="rec-left">
+          <button type="button" id="recStart">Record</button>
+          <button type="button" id="recStop" disabled>Stop</button>
+          <span id="recStatus">Idle</span>
+        </div>
+        <div class="rec-right">
+          <label class="inline">Record format</label>
+          <select id="recFormat">
+            <option value="wav">WAV (no ffmpeg needed)</option>
+            <option value="webm">WEBM/Opus</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="dropZone" class="dropzone">Drop audio here (WAV/MP3/WEBM) or use the picker above</div>
+
+      <div id="previewWrap" class="hidden">
+        <label>Preview</label>
+        <audio id="audioPreview" controls></audio>
+        <div id="formatNote" class="muted small"></div>
+      </div>
+
+      <button type="submit" id="analyzeBtn">Analyze</button>
+      <span id="analyzeStatus" class="muted hidden">Analyzing…</span>
+    </form>
+
+    <div id="result" class="hidden">
+      <h2>Result</h2>
+      <p><b>Transcript:</b> <span id="transcript"></span></p>
+      <p><b>Score:</b> <span id="score"></span></p>
+      <p><b>Alignment:</b></p>
+      <pre id="alignment"></pre>
+      <div>
+        <b>Tips:</b>
+        <ul id="tips"></ul>
+      </div>
+    </div>
+  </div>
+  <script src="/app/script.js"></script>
+  <script>
+    // Hint ffmpeg availability for user guidance
+    fetch('/health').then(r=>r.json()).then(h => {
+      if (!h.ffmpeg) {
+        const note = document.getElementById('formatNote');
+        if (note) note.textContent = 'Server has no ffmpeg. Prefer WAV for uploads/recordings.';
+      }
+    }).catch(()=>{});
+  </script>
+</body>
+</html>
