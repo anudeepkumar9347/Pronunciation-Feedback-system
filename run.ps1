@@ -1,37 +1,28 @@
 #!/usr/bin/env pwsh
 #requires -Version 5.1
 Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = "Stop"
 
-# Simple runner for setup, tests, and server (Windows PowerShell)
-# Usage:
-#   .\run.ps1 help            # show usage
-#   .\run.ps1 install         # create venv and install deps
-#   .\run.ps1 test            # run pytest
-#   .\run.ps1 serve                 # start server (default)
-#   .\run.ps1 serve 0.0.0.0 7999    # start on given HOST and PORT
-#   $env:PORT=7999 .\run.ps1 serve  # override port via env
-#   $env:HOST='0.0.0.0' .\run.ps1 serve
-#   $env:VOSK_MODEL_PATH='...'
+# ------------------------
+# Config
+# ------------------------
+$PROJECT_ROOT = (Resolve-Path (Split-Path -Parent $MyInvocation.MyCommand.Path)).Path
+$VENV = Join-Path $PROJECT_ROOT ".venv"
+$PY = Join-Path $VENV "Scripts\python.exe"
 
-# Paths and defaults
-$PROJECT_ROOT = Split-Path -LiteralPath $PSCommandPath -Parent
-$VENV = Join-Path $PROJECT_ROOT '.venv'
-$PY = Join-Path $VENV 'Scripts/python.exe'
-$PIP = Join-Path $VENV 'Scripts/pip.exe'
-$PORT = if ($env:PORT) { [string]$env:PORT } else { '7860' }
-$HOST = if ($env:HOST) { [string]$env:HOST } else { '127.0.0.1' }
-$RELOAD = if ($env:RELOAD) { [string]$env:RELOAD } else { '1' }
-$OPEN_BROWSER = if ($env:OPEN_BROWSER) { [string]$env:OPEN_BROWSER } else { '0' }
-$MODEL_DIR_DEFAULT = Join-Path $PROJECT_ROOT 'vosk-model-small-en-us-0.15'
-$env:VOSK_MODEL_PATH = if ($env:VOSK_MODEL_PATH) { $env:VOSK_MODEL_PATH } else { $MODEL_DIR_DEFAULT }
+if (-not $env:PORT) { $env:PORT = "7860" }
+if (-not $env:HOST) { $env:HOST = "127.0.0.1" }
+if (-not $env:RELOAD) { $env:RELOAD = "1" }
+if (-not $env:OPEN_BROWSER) { $env:OPEN_BROWSER = "0" }
+$MODEL_DIR_DEFAULT = Join-Path $PROJECT_ROOT "vosk-model-small-en-us-0.15"
+if (-not $env:VOSK_MODEL_PATH) { $env:VOSK_MODEL_PATH = $MODEL_DIR_DEFAULT }
 
-function msg { param([Parameter(ValueFromRemainingArguments)]$m) Write-Host "[run.ps1] $m" }
-function err { param([Parameter(ValueFromRemainingArguments)]$m) Write-Host "[run.ps1][error] $m" -ForegroundColor Red }
+function msg($m) { Write-Host "[run.ps1] $m" }
+function err($m) { Write-Host "[run.ps1][error] $m" -ForegroundColor Red }
 
 function usage {
 @"
-Pronunciation Feedback System runner (Windows)
+Pronunciation Feedback System runner (PowerShell)
 
 Commands:
   install   Create venv and install dependencies
@@ -51,117 +42,147 @@ Env overrides:
 "@
 }
 
-function Ensure-Venv {
-  if (-not (Test-Path -LiteralPath $VENV)) {
-    msg "Creating virtual environment at $VENV"
-    & python -m venv $VENV
-  }
+function ensure_venv {
+    if (-not (Test-Path $VENV)) {
+        msg "Creating virtual environment at $VENV"
+        python -m venv $VENV
+    }
+    if (-not (Test-Path $PY)) {
+        err "Python executable not found in venv at $PY"
+        exit 1
+    }
 }
 
-function Ensure-Deps {
-  if ($env:SKIP_INSTALL -eq '1') { msg 'Skipping dependency install (SKIP_INSTALL=1)'; return }
-  msg 'Installing dependencies'
-  & $PIP install -U pip | Out-Host
-  & $PIP install -r (Join-Path $PROJECT_ROOT 'requirements.txt') | Out-Host
+function ensure_deps {
+    if ($env:SKIP_INSTALL -eq "1") {
+        msg "Skipping dependency install (SKIP_INSTALL=1)"
+        return
+    }
+    msg "Installing dependencies"
+    & $PY -m pip install --upgrade pip
+    & $PY -m pip install -r (Join-Path $PROJECT_ROOT "requirements.txt")
 }
 
-function Ensure-FFmpeg {
-  if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
-    msg 'Warning: ffmpeg not found. MP3/WEBM decoding may fail. Install ffmpeg (e.g., winget install Gyan.FFmpeg or download from ffmpeg.org).'
-  }
+function ensure_ffmpeg {
+    if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+        msg "Warning: ffmpeg not found. MP3/WEBM decoding may fail. Install ffmpeg."
+    }
 }
 
-function Ensure-Model {
-  if (Test-Path -LiteralPath $env:VOSK_MODEL_PATH) { return }
-  msg "Vosk model not found at $($env:VOSK_MODEL_PATH)"
-  $zipUrl = 'https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip'
-  $zipPath = Join-Path $PROJECT_ROOT 'vosk-model-small-en-us-0.15.zip'
-  try {
-    msg 'Downloading Vosk model (small en-us) ...'
-    Invoke-WebRequest -Uri $zipUrl -OutFile $zipPath -UseBasicParsing
-    msg 'Unzipping model ...'
-    Expand-Archive -Path $zipPath -DestinationPath $PROJECT_ROOT -Force
-    msg "Model ready at $MODEL_DIR_DEFAULT"
-    $env:VOSK_MODEL_PATH = $MODEL_DIR_DEFAULT
-  } catch {
-    err "Automatic download failed: $($_.Exception.Message)"
-    msg "Please download manually from: $zipUrl"
-    msg "Then unzip into: $PROJECT_ROOT and set VOSK_MODEL_PATH accordingly."
-  }
+function ensure_model {
+    if (Test-Path $env:VOSK_MODEL_PATH) { return }
+    msg "Vosk model not found at $env:VOSK_MODEL_PATH"
+    $ZIP_URL = "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
+    $ZIP_PATH = Join-Path $PROJECT_ROOT "vosk-model-small-en-us-0.15.zip"
+    if (Get-Command curl.exe -ErrorAction SilentlyContinue) {
+        msg "Downloading Vosk model ..."
+        curl.exe -L $ZIP_URL -o $ZIP_PATH
+        msg "Unzipping model ..."
+        Expand-Archive -Path $ZIP_PATH -DestinationPath $PROJECT_ROOT -Force
+        msg "Model ready at $MODEL_DIR_DEFAULT"
+        $env:VOSK_MODEL_PATH = $MODEL_DIR_DEFAULT
+    } else {
+        msg "curl.exe not found. Please download manually from: $ZIP_URL"
+    }
 }
 
-function Cmd-Install {
-  Ensure-Venv
-  Ensure-Deps
-  Ensure-FFmpeg
-  try { Ensure-Model } catch { }
-  msg 'Install complete.'
+function cmd_install {
+    ensure_venv
+    ensure_deps
+    ensure_ffmpeg
+    ensure_model
+    msg "Install complete."
 }
 
-function Cmd-Test {
-  Ensure-Venv
-  Ensure-Deps
-  msg 'Running tests'
-  & $PY -m pytest -q
+function cmd_test {
+    ensure_venv
+    ensure_deps
+    msg "Running tests"
+    & $PY -m pytest -q
 }
 
-function Cmd-Serve {
-  param([string]$HostArg, [string]$PortArg)
-  if ($HostArg) { $script:HOST = $HostArg }
-  if ($PortArg) { $script:PORT = $PortArg }
-  Ensure-Venv
-  Ensure-Deps
-  Ensure-FFmpeg
-  try { Ensure-Model } catch { }
-  $env:VOSK_MODEL_PATH = $env:VOSK_MODEL_PATH
-  $localLink = "http://localhost:$PORT/app"
-  msg "Starting server at http://$HOST:$PORT"
-  msg "Website:     $localLink"
-  msg "- API health: http://$HOST:$PORT/health"
-  msg "- Model path: $($env:VOSK_MODEL_PATH)"
-  if ($OPEN_BROWSER -eq '1') {
-    try { Start-Process $localLink | Out-Null } catch { }
-  }
-  if ($RELOAD -eq '1') {
-    & $PY -m uvicorn backend.server:APP --host $HOST --port $PORT --reload
-  } else {
-    & $PY -m uvicorn backend.server:APP --host $HOST --port $PORT
-  }
+function cmd_serve {
+    param($hostArg, $portArg)
+    if ($hostArg) { $env:HOST = $hostArg }
+    if ($portArg) { $env:PORT = $portArg }
+    ensure_venv
+    ensure_deps
+    ensure_ffmpeg
+    ensure_model
+    $LOCAL_LINK = "http://localhost:$($env:PORT)/app"
+    msg "Starting server at http://$($env:HOST):$($env:PORT)"
+    msg "Website:     $LOCAL_LINK"
+    msg "- API health: http://$($env:HOST):$($env:PORT)/health"
+    msg "- Model path: $env:VOSK_MODEL_PATH"
+
+    if ($env:OPEN_BROWSER -eq "1") {
+        Start-Process $LOCAL_LINK
+    }
+
+    if ($env:RELOAD -eq "1") {
+        & $PY -m uvicorn backend.server:APP --host $env:HOST --port $env:PORT --reload
+    } else {
+        & $PY -m uvicorn backend.server:APP --host $env:HOST --port $env:PORT
+    }
 }
 
-function Cmd-Doctor {
-  if (Test-Path -LiteralPath $PY) { msg "Python: $(& $PY --version 2>$null)" } else { msg 'Python: venv not created yet' }
-  if (Get-Command ffmpeg -ErrorAction SilentlyContinue) { msg "ffmpeg: $((ffmpeg -version 2>$null | Select-Object -First 1))" } else { msg 'ffmpeg: NOT FOUND' }
-  if (Test-Path -LiteralPath $env:VOSK_MODEL_PATH) { msg "Model: OK at $($env:VOSK_MODEL_PATH)" } else { msg "Model: MISSING at $($env:VOSK_MODEL_PATH)" }
-  if (Test-Path -LiteralPath (Join-Path $PROJECT_ROOT 'requirements.txt')) { msg 'Deps file: requirements.txt present' }
+function cmd_doctor {
+    msg "Python: $( & $PY --version 2>$null )"
+    if (Get-Command ffmpeg -ErrorAction SilentlyContinue) {
+        msg "ffmpeg: $(ffmpeg -version | Select-String -First 1)"
+    } else {
+        msg "ffmpeg: NOT FOUND"
+    }
+    if (Test-Path $env:VOSK_MODEL_PATH) {
+        msg "Model: OK at $env:VOSK_MODEL_PATH"
+    } else {
+        msg "Model: MISSING at $env:VOSK_MODEL_PATH"
+    }
+    if (Test-Path (Join-Path $PROJECT_ROOT "requirements.txt")) {
+        msg "Deps file: requirements.txt present"
+    }
 }
 
-function Cmd-Wait {
-  param([string]$WaitHost, [string]$WaitPort, [int]$TimeoutSec = 20)
-  if (-not $WaitHost) { $WaitHost = $HOST }
-  if (-not $WaitPort) { $WaitPort = $PORT }
-  msg "Waiting for http://$WaitHost:$WaitPort/health (timeout ${TimeoutSec}s)"
-  $start = Get-Date
-  while ($true) {
-    try {
-      $r = Invoke-WebRequest -Uri "http://$WaitHost:$WaitPort/health" -UseBasicParsing -TimeoutSec 3 -ErrorAction Stop
-      if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 300) { msg 'Server is ready'; return }
-    } catch { }
-    if ((Get-Date) - $start -gt [TimeSpan]::FromSeconds($TimeoutSec)) { err 'Timed out waiting for server'; exit 1 }
-    Start-Sleep -Seconds 1
-  }
+function cmd_wait {
+    param($localHost, $localPort, $timeout)
+    if (-not $localHost) { $localHost = $env:HOST }
+    if (-not $localPort) { $localPort = $env:PORT }
+    if (-not $timeout) { $timeout = 20 }
+    msg "Waiting for http://$($localHost):$($localPort)/health (timeout $($timeout)s)"
+    $start = Get-Date
+    while ($true) {
+        try {
+            $resp = Invoke-WebRequest -Uri "http://${localHost}:${localPort}/health" -UseBasicParsing -TimeoutSec 2
+            if ($resp.StatusCode -eq 200) {
+                msg "Server is ready"
+                return
+            }
+        } catch {}
+        if ((Get-Date) - $start -gt (New-TimeSpan -Seconds $timeout)) {
+            err "Timed out waiting for server"
+            exit 1
+        }
+        Start-Sleep -Seconds 1
+    }
 }
 
-# Entry
-$action = if ($args.Count -gt 0) { $args[0] } else { 'serve' }
-switch ($action) {
-  'help' { usage }
-  '-h' { usage }
-  '--help' { usage }
-  'install' { Cmd-Install }
-  'test' { Cmd-Test }
-  'serve' { $hostArg = if ($args.Count -ge 2) { $args[1] } else { $null }; $portArg = if ($args.Count -ge 3) { $args[2] } else { $null }; Cmd-Serve -HostArg $hostArg -PortArg $portArg }
-  'doctor' { Cmd-Doctor }
-  'wait' { $h = if ($args.Count -ge 2) { $args[1] } else { $null }; $p = if ($args.Count -ge 3) { $args[2] } else { $null }; $t = if ($args.Count -ge 4) { [int]$args[3] } else { 20 }; Cmd-Wait -WaitHost $h -WaitPort $p -TimeoutSec $t }
-  Default { err "Unknown command: $action"; usage; exit 1 }
+# ------------------------
+# Dispatcher
+# ------------------------
+$ACTION = if ($args.Count -gt 0) { $args[0] } else { "serve" }
+
+switch ($ACTION) {
+    "help" { usage }
+    "-h" { usage }
+    "--help" { usage }
+    "install" { cmd_install }
+    "test" { cmd_test }
+    "serve" {
+        $hostArg = if ($args.Count -ge 2) { $args[1] } else { $null }
+        $portArg = if ($args.Count -ge 3) { $args[2] } else { $null }
+        cmd_serve $hostArg $portArg
+    }
+    "doctor" { cmd_doctor }
+    "wait" { cmd_wait $args[1] $args[2] $args[3] }
+    default { err "Unknown command: $ACTION"; usage; exit 1 }
 }
