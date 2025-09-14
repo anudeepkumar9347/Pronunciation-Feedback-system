@@ -12,6 +12,9 @@ const transcriptEl = document.getElementById('transcript');
 const scoreEl = document.getElementById('score');
 const alignmentEl = document.getElementById('alignment');
 const tipsEl = document.getElementById('tips');
+const transcriptWords = document.getElementById('transcriptWords');
+const phonemeOpsEl = document.getElementById('phonemeOps');
+const tipsRichEl = document.getElementById('tipsRich');
 const recStartBtn = document.getElementById('recStart');
 const recStopBtn = document.getElementById('recStop');
 const recStatus = document.getElementById('recStatus');
@@ -212,6 +215,17 @@ form.addEventListener('submit', async (e) => {
   recStopBtn.disabled = true;
   audioEl.disabled = true;
   targetEl.disabled = true;
+  // Skeletons
+  alignmentEl.textContent = '';
+  transcriptEl.textContent = '';
+  scoreEl.textContent = '';
+  tipsEl.innerHTML = '';
+  if (transcriptWords) transcriptWords.innerHTML = '';
+  if (phonemeOpsEl) phonemeOpsEl.innerHTML = '';
+  if (tipsRichEl) tipsRichEl.innerHTML = '';
+  const skel = document.createElement('div'); skel.className = 'skeleton block'; skel.style.width = '60%'; skel.style.marginTop = '.5rem';
+  if (transcriptWords) transcriptWords.appendChild(skel.cloneNode());
+  if (phonemeOpsEl) phonemeOpsEl.appendChild(skel.cloneNode());
   let res;
   try {
     res = await fetch('/analyze', { method: 'POST', body: fd });
@@ -241,6 +255,9 @@ form.addEventListener('submit', async (e) => {
   scoreEl.textContent = (data.score ?? 0).toFixed(2);
   alignmentEl.textContent = data.alignment || '';
   tipsEl.innerHTML = '';
+  if (transcriptWords) transcriptWords.innerHTML = '';
+  if (phonemeOpsEl) phonemeOpsEl.innerHTML = '';
+  if (tipsRichEl) tipsRichEl.innerHTML = '';
   if (Array.isArray(data.tips) && data.tips.length) {
     data.tips.forEach(t => {
       const li = document.createElement('li');
@@ -253,6 +270,59 @@ form.addEventListener('submit', async (e) => {
     tipsEl.appendChild(li);
   }
   resultWrap.classList.remove('hidden');
+
+  // Render words with mismatch highlighting
+  if (Array.isArray(data.words) && transcriptWords) {
+    data.words.forEach(w => {
+      const span = document.createElement('span');
+      span.className = 'word' + (w.mismatch ? ' bad' : '');
+      span.textContent = w.word;
+      const t = document.createElement('span'); t.className = 'time';
+      const dur = Math.max(0, (w.end ?? 0) - (w.start ?? 0));
+      t.textContent = ` ${dur.toFixed(2)}s`;
+      span.appendChild(t);
+      transcriptWords.appendChild(span);
+    });
+  }
+
+  // Render per-phoneme ops
+  if (Array.isArray(data.phoneme_ops) && phonemeOpsEl) {
+    data.phoneme_ops.forEach(op => {
+      const div = document.createElement('span');
+      let cls = 'ph ';
+      if (op.op === '=') cls += 'eq';
+      else if (op.op === '~') cls += 'sub';
+      else if (op.op === '-') cls += 'del';
+      else cls += 'ins';
+      div.className = cls;
+      const label = op.op === '=' ? (op.hyp || op.ref) : `${op.ref || ''}${op.op}${op.hyp || ''}`;
+      div.textContent = label;
+      if (op.start != null && op.end != null) {
+        const t = document.createElement('span'); t.className = 't';
+        t.textContent = ` (${(op.start).toFixed(2)}–${(op.end).toFixed(2)}s)`;
+        div.appendChild(t);
+      }
+      phonemeOpsEl.appendChild(div);
+    });
+  }
+
+  // Render rich tips
+  if (Array.isArray(data.tips_rich) && tipsRichEl) {
+    data.tips_rich.forEach(tr => {
+      const card = document.createElement('div'); card.className = 'tip-card';
+      const h = document.createElement('h4'); h.textContent = tr.text || 'Tip'; card.appendChild(h);
+      if (Array.isArray(tr.examples) && tr.examples.length) {
+        const ex = document.createElement('div'); ex.className = 'examples';
+        ex.textContent = 'Examples: ' + tr.examples.join(', ');
+        card.appendChild(ex);
+      }
+      if (tr.demo) {
+        const a = document.createElement('a'); a.href = tr.demo; a.target = '_blank'; a.rel = 'noreferrer';
+        a.textContent = 'Watch short demo'; card.appendChild(a);
+      }
+      tipsRichEl.appendChild(card);
+    });
+  }
 });
 
 // Drag-and-drop upload

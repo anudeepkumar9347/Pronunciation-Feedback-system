@@ -5,7 +5,7 @@ import json
 import os
 import shutil
 from dataclasses import dataclass
-from typing import Any, Dict, List, Tuple, Union
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
@@ -72,6 +72,25 @@ class PhonemeUtils:
             out.extend(self.word_to_phonemes(t))
         return out
 
+    def word_to_phonemes_with_stress(self, word: str) -> List[str]:
+        """Return CMUdict phonemes including stress digits when available; fallback to simple G2P.
+
+        This is used for stress/intonation heuristics.
+        """
+        w = word.lower()
+        if self._cmu and w in self._cmu:
+            return list(self._cmu[w][0])  # include stress digits
+        # fallback (no stress digits)
+        phones: List[str] = []
+        for ch in w:
+            phones.extend(_SIMPLE_G2P.get(ch, []))
+        return phones
+
+    def primary_stress_present(self, word: str) -> bool:
+        """Heuristic: does CMUdict transcription contain a primary stress (digit '1')?"""
+        ph = self.word_to_phonemes_with_stress(word)
+        return any(p[-1] == '1' for p in ph if p)
+
 
 # ---------- Alignment and feedback ----------
 @dataclass
@@ -114,6 +133,46 @@ def _edit_distance_ops(ref: List[str], hyp: List[str]) -> List[Tuple[str, str | 
             j -= 1
     ops.reverse()
     return ops
+
+
+def _edit_distance_ops_with_idx(ref: List[str], hyp: List[str]) -> List[Tuple[str, Optional[str], Optional[str], Optional[int], Optional[int]]]:
+    """Like _edit_distance_ops but also returns the indices i (ref) and j (hyp) for each step.
+
+    Returned tuples: (op, ref_sym, hyp_sym, ref_idx, hyp_idx), where indices are 0-based
+    when the symbol exists for that op, else None.
+    """
+    n, m = len(ref), len(hyp)
+    dp = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in range(1, n + 1):
+        dp[i][0] = i
+    for j in range(1, m + 1):
+        dp[0][j] = j
+    for i in range(1, n + 1):
+        for j in range(1, m + 1):
+            cost = 0 if ref[i - 1] == hyp[j - 1] else 1
+            dp[i][j] = min(
+                dp[i - 1][j] + 1,
+                dp[i][j - 1] + 1,
+                dp[i - 1][j - 1] + cost,
+            )
+    i, j = n, m
+    ops_idx: List[Tuple[str, Optional[str], Optional[str], Optional[int], Optional[int]]] = []
+    while i > 0 or j > 0:
+        if i > 0 and j > 0 and dp[i][j] == dp[i - 1][j - 1] + (0 if ref[i - 1] == hyp[j - 1] else 1):
+            if ref[i - 1] == hyp[j - 1]:
+                ops_idx.append(("=", ref[i - 1], hyp[j - 1], i - 1, j - 1))
+            else:
+                ops_idx.append(("~", ref[i - 1], hyp[j - 1], i - 1, j - 1))
+            i -= 1
+            j -= 1
+        elif i > 0 and dp[i][j] == dp[i - 1][j] + 1:
+            ops_idx.append(("-", ref[i - 1], None, i - 1, None))
+            i -= 1
+        else:
+            ops_idx.append(("+", None, hyp[j - 1], None, j - 1))
+            j -= 1
+    ops_idx.reverse()
+    return ops_idx
 
 
 def align_phonemes(ref: List[str], hyp: List[str]) -> AlignmentResult:
@@ -175,6 +234,138 @@ def tips_for_alignment(ops: List[Tuple[str, str | None, str | None]]) -> List[st
         if t not in seen:
             seen.add(t); out.append(t)
     return out
+
+
+_TIP_EXTRAS: Dict[Tuple[str, str], Dict[str, Any]] = {
+    ("IH", "IY"): {
+        "examples": ["ship–sheep", "sit–seat"],
+        "demo": "https://www.youtube.com/results?search_query=minimal+pairs+ship+sheep",
+    },
+    ("IY", "IH"): {
+        "examples": ["beach–bitch", "peel–pill"],
+        "demo": "https://www.youtube.com/results?search_query=minimal+pairs+beach+bitch",
+    },
+    ("AE", "EH"): {
+        "examples": ["bad–bed", "pan–pen"],
+        "demo": "https://www.youtube.com/results?search_query=minimal+pairs+bad+bed",
+    },
+    ("EH", "AE"): {
+        "examples": ["pen–pan", "met–mat"],
+        "demo": "https://www.youtube.com/results?search_query=minimal+pairs+pen+pan",
+    },
+    ("S", "Z"): {
+        "examples": ["race–raise", "ice–eyes"],
+        "demo": "https://www.youtube.com/results?search_query=minimal+pairs+s+z",
+    },
+    ("Z", "S"): {
+        "examples": ["peas–peace", "bees–beasts"],
+        "demo": "https://www.youtube.com/results?search_query=minimal+pairs+z+s",
+    },
+}
+
+
+def tips_rich_for_alignment(ops: List[Tuple[str, str | None, str | None]]) -> List[Dict[str, Any]]:
+    rich: List[Dict[str, Any]] = []
+    for op, r, h in ops:
+        if op == "~" and r and h:
+            base = _TIPS.get((r, h), f"Consider distinction: {r} vs {h}.")
+            extra = _TIP_EXTRAS.get((r, h), {})
+            item: Dict[str, Any] = {"text": base}
+            if extra:
+                item.update(extra)
+            rich.append(item)
+        elif op == "-" and r:
+            rich.append({"text": f"You may have missed {r}; try emphasizing it."})
+        elif op == "+" and h:
+            rich.append({"text": f"Extra sound {h}; try reducing insertions."})
+    # de-dupe by text
+    seen = set(); out: List[Dict[str, Any]] = []
+    for t in rich:
+        if t.get("text") not in seen:
+            seen.add(t.get("text"))
+            out.append(t)
+    return out
+
+
+def _words_from_asr(res: Dict[str, Any]) -> List[Dict[str, Any]]:
+    words = []
+    for it in res.get("result", []) or []:
+        try:
+            words.append({
+                "word": it.get("word", ""),
+                "start": float(it.get("start", 0.0)),
+                "end": float(it.get("end", 0.0)),
+                "conf": float(it.get("conf", 0.0)),
+            })
+        except Exception:
+            continue
+    return words
+
+
+def _distribute_phoneme_times(words: List[Dict[str, Any]], ph: PhonemeUtils) -> Tuple[List[str], List[Dict[str, Any]], List[List[str]]]:
+    """Return (hyp_phones_labels, hyp_phone_times, word_phonemes).
+
+    hyp_phone_times items: { phone, start, end, wordIndex }
+    word_phonemes: per-word list of phoneme labels
+    """
+    hyp_phones: List[str] = []
+    hyp_phone_times: List[Dict[str, Any]] = []
+    word_phonemes: List[List[str]] = []
+    for wi, w in enumerate(words):
+        phones = ph.word_to_phonemes(w.get("word", ""))
+        word_phonemes.append(phones)
+        start = w.get("start", 0.0) or 0.0
+        end = w.get("end", start)
+        dur = max(0.0, end - start)
+        n = max(1, len(phones))
+        step = dur / n if n else 0.0
+        for pi, p in enumerate(phones):
+            p_start = start + step * pi
+            p_end = p_start + step
+            hyp_phones.append(p)
+            hyp_phone_times.append({"phone": p, "start": p_start, "end": p_end, "wordIndex": wi})
+    return hyp_phones, hyp_phone_times, word_phonemes
+
+
+_STOPWORDS = set("""
+the a an and to of in on at for with is are was were be been being do does did have has had from by as or not no that this those these it its if then so but
+""".split())
+
+
+def prosody_heuristics(target_text: str, asr_words: List[Dict[str, Any]], ph: PhonemeUtils) -> List[str]:
+    """Very lightweight stress/intonation hints using word durations and CMU stress.
+
+    - Encourage emphasis on content words (non-stopwords) with primary stress in CMU.
+    - Flag monotone delivery when all word durations are very similar.
+    """
+    tips: List[str] = []
+    if not asr_words:
+        return tips
+    # Durations
+    durs = [max(0.0, float(w.get("end", 0.0)) - float(w.get("start", 0.0))) for w in asr_words]
+    if not durs:
+        return tips
+    avg = sum(durs) / len(durs)
+    # Monotone heuristic: low variance compared to mean
+    var = sum((d - avg) ** 2 for d in durs) / len(durs)
+    if avg > 0 and var / (avg * avg + 1e-6) < 0.05 and len(durs) >= 3:
+        tips.append("Try adding more pitch/length variation for emphasis across the phrase.")
+    # Stress presence heuristic: content words should not be extremely short
+    tokens = [t for t in ''.join(ch.lower() if ch.isalpha() or ch.isspace() else ' ' for ch in target_text).split() if t]
+    content_words = [t for t in tokens if t not in _STOPWORDS]
+    if content_words:
+        # Map ASR words lower() to max duration observed for that token (handles repeats)
+        asr_dur_by_word: Dict[str, float] = {}
+        for w, d in zip(asr_words, durs):
+            key = str(w.get("word", "")).lower()
+            asr_dur_by_word[key] = max(asr_dur_by_word.get(key, 0.0), float(d))
+        # Any target content word with primary stress but very short in ASR? (below 50% of mean)
+        for cw in content_words:
+            if ph.primary_stress_present(cw):
+                d = asr_dur_by_word.get(cw, avg)
+                if d < 0.5 * avg:
+                    tips.append(f"Emphasize '{cw}' more (primary stress). Lengthen slightly and increase pitch.")
+    return tips
 
 
 # ---------- Audio decode (pydub) ----------
@@ -293,16 +484,78 @@ async def analyze(target: str = Form(...), audio: UploadFile = File(...)):
     try:
         res = ASR.transcribe(samples, sr)
         hyp_text = (res.get('text') or '').strip()
+        # Word-level
+        asr_words = _words_from_asr(res)
+        # Phoneme-level (hypothesis)
+        hyp_phones, hyp_phone_times, word_phonemes = _distribute_phoneme_times(asr_words, PH)
+        # Target phonemes (no timing)
         target_phones = PH.text_to_phonemes(target)
-        hyp_phones = PH.text_to_phonemes(hyp_text)
+        # Alignment
         result = align_phonemes(target_phones, hyp_phones)
         summary = summarize_alignment(result)
-        tips = tips_for_alignment(result.ops)
+        tips_basic = tips_for_alignment(result.ops)
+        tips_extra = tips_rich_for_alignment(result.ops)
+        tips_prosody = prosody_heuristics(target, asr_words, PH)
+
+        # Indices alignment for mapping to words
+        ops_idx = _edit_distance_ops_with_idx(target_phones, hyp_phones)
+        mismatched_word_indices: set[int] = set()
+        per_phone: List[Dict[str, Any]] = []
+        for op, r, h, i_idx, j_idx in ops_idx:
+            start: Optional[float] = None
+            end: Optional[float] = None
+            word_idx: Optional[int] = None
+            if j_idx is not None and 0 <= j_idx < len(hyp_phone_times):
+                t = hyp_phone_times[j_idx]
+                start = float(t.get("start", 0.0))
+                end = float(t.get("end", 0.0))
+                word_idx = int(t.get("wordIndex", -1)) if t.get("wordIndex") is not None else None
+                if op in ("~", "+") and word_idx is not None:
+                    mismatched_word_indices.add(word_idx)
+            if op == "-" and j_idx is None and i_idx is not None:
+                # deletion relative to nearest hyp phone -> flag previous word if exists
+                prev_idx = max(0, min(len(hyp_phone_times) - 1, (j_idx or 0)))
+                if hyp_phone_times:
+                    word_idx = int(hyp_phone_times[prev_idx].get("wordIndex", -1))
+                    if word_idx is not None and word_idx >= 0:
+                        mismatched_word_indices.add(word_idx)
+            per_phone.append({
+                "op": op,
+                "ref": r,
+                "hyp": h,
+                "start": start,
+                "end": end,
+                "wordIndex": word_idx,
+                "score": 1.0 if op == "=" else 0.0,
+            })
+
+        # Build words payload with mismatch flag
+        words_payload: List[Dict[str, Any]] = []
+        for i, w in enumerate(asr_words):
+            words_payload.append({
+                "word": w.get("word", ""),
+                "start": w.get("start", 0.0),
+                "end": w.get("end", 0.0),
+                "conf": w.get("conf", 0.0),
+                "phonemes": word_phonemes[i] if i < len(word_phonemes) else [],
+                "mismatch": i in mismatched_word_indices,
+            })
+
+        tips_all = tips_basic + tips_prosody
+        # De-dupe simple tips
+        seen_t = set(); tips_uniq: List[str] = []
+        for t in tips_all:
+            if t not in seen_t:
+                seen_t.add(t); tips_uniq.append(t)
+
         return JSONResponse({
             "transcript": hyp_text,
             "score": result.score,
             "alignment": summary,
-            "tips": tips,
+            "tips": tips_uniq,
+            "tips_rich": tips_extra,
+            "words": words_payload,
+            "phoneme_ops": per_phone,
         })
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Analysis failed: {e}")

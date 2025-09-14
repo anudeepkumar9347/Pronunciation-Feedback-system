@@ -16,3 +16,37 @@ pre { background:#0f0f0f; padding: 0.75rem; border-radius:6px; overflow:auto; }
 .recording .rec-left { display:flex; align-items:center; gap: 0.5rem; }
 .recording .rec-right { display:flex; align-items:center; gap: 0.5rem; }
 #recStatus.active { color:#22c55e; }
+
+/* Words highlighting */
+.words { display:flex; flex-wrap: wrap; gap: .4rem .6rem; margin: .25rem 0 1rem; }
+.word { padding: .2rem .45rem; border-radius: .5rem; background:#0f172a; border:1px solid #233047; color:#cbd5e1; font-size: .95rem; }
+.word.bad { background:#2a0f13; border-color:#57141a; color:#fecaca; }
+.word .time { opacity:.6; font-size:.8rem; margin-left:.25rem; }
+
+/* Phoneme ops */
+.phonemes { display:flex; flex-wrap: wrap; gap:.35rem; }
+.ph { padding:.15rem .35rem; border-radius:.4rem; border: 1px solid #2b2b2b; background:#0f0f0f; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+.ph.eq { border-color:#244e2c; background:#0b1a0f; color:#c7f9cc; }
+.ph.sub { border-color:#7a2e12; background:#1a0f0b; color:#fec89a; }
+.ph.del { border-color:#6b1d1d; background:#1a0f0f; color:#fecaca; }
+.ph.ins { border-color:#334155; background:#0b1220; color:#cbd5e1; }
+.ph .t { opacity:.7; margin-left:.3rem; }
+
+/* Tips rich */
+.tips-rich { display:grid; gap:.5rem; margin-top:.25rem; }
+.tip-card { border:1px solid #2b2b2b; border-radius:8px; padding:.6rem .75rem; background:#0f0f0f; }
+.tip-card h4 { margin:.1rem 0 .25rem; font-size:1rem; }
+.tip-card .examples { color:#cbd5e1; font-size:.9rem; }
+.tip-card a { color:#93c5fd; }
+
+/* Skeletons */
+.skeleton { background: linear-gradient(90deg, #111 25%, #1b1b1b 37%, #111 63%); background-size: 400% 100%; animation: shimmer 1.2s ease-in-out infinite; }
+@keyframes shimmer { 0% { background-position: 100% 0; } 100% { background-position: 0 0; } }
+.skeleton.block { height: 1rem; border-radius:6px; }
+
+/* Responsive */
+@media (max-width: 640px) {
+	.container { margin: 0; border-radius: 0; min-height: 100vh; }
+	.recording { flex-direction: column; align-items: stretch; }
+	.file-row { flex-direction: column; align-items: stretch; }
+}

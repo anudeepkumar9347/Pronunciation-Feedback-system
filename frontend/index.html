@@ -49,12 +49,20 @@
     <div id="result" class="hidden">
       <h2>Result</h2>
       <p><b>Transcript:</b> <span id="transcript"></span></p>
+      <div id="transcriptWords" class="words"></div>
       <p><b>Score:</b> <span id="score"></span></p>
-      <p><b>Alignment:</b></p>
-      <pre id="alignment"></pre>
+      <details>
+        <summary>Alignment (raw)</summary>
+        <pre id="alignment"></pre>
+      </details>
+      <details>
+        <summary>Per‑phoneme details</summary>
+        <div id="phonemeOps" class="phonemes"></div>
+      </details>
       <div>
         <b>Tips:</b>
         <ul id="tips"></ul>
+        <div id="tipsRich" class="tips-rich"></div>
       </div>
     </div>
   </div>
