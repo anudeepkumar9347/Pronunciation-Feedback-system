@@ -39,6 +39,16 @@ uvicorn backend.server:APP --host 0.0.0.0 --port 7860 --reload
 
 Open http://localhost:7860/app
 
+Windows (PowerShell) helper:
+```powershell
+# From repo root
+./run.ps1 install     # create venv + install deps
+./run.ps1 serve       # start server (defaults to http://127.0.0.1:7860/app)
+# Optional overrides
+$env:PORT=7999; ./run.ps1 serve
+$env:HOST='0.0.0.0'; ./run.ps1 serve
+```
+
 ## API
 - POST /analyze (multipart)
   - form fields: `target` (str), `audio` (file)
