@@ -8,3 +8,4 @@ uvicorn[standard]==0.30.6
 pydub==0.25.1
 python-multipart==0.0.9
 aiofiles==24.1.0
+audioop-lts>=0.2.1
